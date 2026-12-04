@@ -1,0 +1,8 @@
+{
+  "name": "T1 × Spirit 賽程",
+  "short_name": "賽程",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#14161a",
+  "theme_color": "#14161a"
+}

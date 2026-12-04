@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T1 × Spirit 賽程</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#14161a">
+<style>
+  :root { color-scheme: light dark; --bg: #fff; --fg: #1d1f23; --muted: #6b7079; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #14161a; --fg: #e8e9eb; --muted: #9aa0a8;
+    --fc-page-bg-color: #14161a; --fc-neutral-bg-color: #23262c; --fc-list-event-hover-bg-color: #23262c; --fc-border-color: #33363d; } }
+  body { margin: 0 auto; max-width: 1000px; padding: 16px; background: var(--bg); color: var(--fg);
+         font-family: system-ui, "Noto Sans TC", sans-serif; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
+  h1 { font-size: 1.3rem; margin: 0; flex: 1; }
+  button#notify { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; cursor: pointer;
+                  background: #2f6fed; color: #fff; }
+  #msg, .legend { width: 100%; margin: 0; color: var(--muted); font-size: .9rem; }
+  .legend span { display: inline-block; width: .8em; height: .8em; border-radius: 2px; margin: 0 4px 0 10px; }
+  .fc a { color: inherit; }
+</style>
+</head>
+<body>
+<header>
+  <h1>T1 × Team Spirit 賽程</h1>
+  <button id="notify">開啟開賽通知</button>
+  <p class="legend">時間為你裝置的時區<span style="background:#e2012d"></span>T1（LoL）<span style="background:#1a9e55"></span>Team Spirit（CS2）</p>
+  <p id="msg"></p>
+</header>
+<div id="calendar"></div>
+<script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales/zh-tw.global.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
