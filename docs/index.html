@@ -14,10 +14,10 @@
     --fc-today-bg-color: rgba(255, 214, 102, .12); }
   body { margin: 0; min-height: 100vh; background: #0d0e11; color: var(--fg);
          font-family: system-ui, "Noto Sans TC", sans-serif; }
-  /* T1 lifting the 2023 Summoner's Cup on the left, donk with his MVP medal on the right; stacked on phones. */
+  /* Faker at Worlds 2025 on the left, donk with his MVP medal on the right; stacked on phones. */
   .bg { position: fixed; inset: 0; z-index: -1; display: flex; }
   .bg div { flex: 1; background: center / cover no-repeat; }
-  .bg .t1 { background-image: url(img/faker.jpg); background-position: center 35%; }
+  .bg .t1 { background-image: url(img/faker.jpg); background-position: center 30%; }
   .bg .donk { background-image: url(img/donk.jpg); background-position: 44% 30%; }
   .bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(10, 11, 14, .35), rgba(10, 11, 14, .7)); }
   @media (max-width: 700px) { .bg { flex-direction: column; } main { padding: 10px; } .panel { padding: 12px; } }
@@ -51,9 +51,8 @@
     <div id="calendar"></div>
   </div>
   <footer>
-    背景照片來自 Wikimedia Commons，已縮小並調暗：
-    <a href="https://commons.wikimedia.org/wiki/File:T1_win_Worlds_2023_-_03_(cropped).jpg">T1 win Worlds 2023</a>，Creative Silver，<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>；
-    <a href="https://commons.wikimedia.org/wiki/File:Donk_MVP_BetBoom_Dacha_Dubai_2023.png">Donk MVP BetBoom Dacha Dubai 2023</a>，Aunkere，<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>。
+    背景照片（已裁切、縮小並調暗）：Faker 照片取自 <a href="https://cdn-origin.cool-style.com.tw/cool/2025/11/G5VN8aAboAAr5b4.jpg">cool-style.com.tw</a>；
+    donk 照片來自 Wikimedia Commons：<a href="https://commons.wikimedia.org/wiki/File:Donk_MVP_BetBoom_Dacha_Dubai_2023.png">Donk MVP BetBoom Dacha Dubai 2023</a>，Aunkere，<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>。
   </footer>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js"></script>
