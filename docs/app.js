@@ -8,6 +8,8 @@ const calendar = new FullCalendar.Calendar(document.getElementById('calendar'), 
   locale: 'zh-tw',
   initialView: matchMedia('(max-width: 600px)').matches ? 'listMonth' : 'dayGridMonth',
   headerToolbar: { left: 'prev,next today', center: 'title', right: 'dayGridMonth,listMonth' },
+  height: 'auto', // grow with the content: no inner scrollbar hiding matches, and wrapped names get room
+
   eventTimeFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
   // shortcut: Supabase returns at most 1000 rows, so newest first keeps upcoming matches; add a begin_at range filter if old history matters.
   events: async () => {
