@@ -1,9 +1,11 @@
 // Pulls T1 (LoL) and Team Spirit (CS2) matches from PandaScore into Supabase,
-// then sends a Web Push to every subscriber for matches starting within the hour.
+// then sends a Web Push to every subscriber and a Discord message for matches starting within the hour,
+// plus a Discord digest of the day's matches after 00:00 and 12:00 Asia/Taipei.
 // Needs only JDK 21, no build step:
-//   java backend/Sync.java            sync + notify (what the GitHub Action runs)
-//   java backend/Sync.java keys       print a new VAPID key pair
-//   java backend/Sync.java selftest   check push encryption against RFC 8291's example
+//   java backend/Sync.java              sync + notify (what the GitHub Action runs)
+//   java backend/Sync.java keys         print a new VAPID key pair
+//   java backend/Sync.java selftest     check push encryption against RFC 8291's example, and Discord formatting
+//   java backend/Sync.java discordtest  post a test message to DISCORD_WEBHOOK_URL
 import java.math.BigInteger;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -26,8 +28,16 @@ import java.security.spec.ECPrivateKeySpec;
 import java.security.spec.ECPublicKeySpec;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.TextStyle;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.stream.Collectors;
 import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
 import javax.crypto.Mac;
@@ -52,9 +62,15 @@ public class Sync {
                 System.out.println("VAPID_PRIVATE_KEY=" + B64.encodeToString(fixed32(((ECPrivateKey) kp.getPrivate()).getS())));
             }
             case "selftest" -> selfTest();
+            case "discordtest" -> {
+                if (discord("✅ Discord 通知設定成功，之後的賽程提醒會發到這個頻道。")) {
+                    System.out.println("discord test sent, tagging " + mentionIds(optEnv("DISCORD_MENTION_IDS")).size() + " user(s)");
+                }
+            }
             default -> {
                 sync();
                 notifyDue();
+                digest();
             }
         }
     }
@@ -75,11 +91,17 @@ public class Sync {
 
     static void notifyDue() throws Exception {
         // One line per (match, subscriber): endpoint TAB p256dh TAB auth TAB payload-json
+        // and one per match for Discord:    match TAB HH:MI TAB title TAB league TAB stream url
         String lines = send(supabase("/rest/v1/rpc/due_notifications").header("Content-Type", "application/json")
                 .header("Accept", "text/plain").POST(BodyPublishers.ofString("{}")).build());
         int sent = 0;
+        List<String[]> discordMatches = new ArrayList<>();
         for (String line : lines.split("\n")) {
             if (line.isBlank()) continue;
+            if (line.startsWith("match\t")) {
+                discordMatches.add(Arrays.copyOfRange(line.split("\t", -1), 1, 5));
+                continue;
+            }
             String[] f = line.split("\t", 4);
             try {
                 int status = push(f[0], f[1], f[2], f[3]);
@@ -95,6 +117,50 @@ public class Sync {
             }
         }
         System.out.println("pushes sent: " + sent);
+        if (discordMatches.isEmpty()) return;
+        try {
+            if (discord(alertMessage(discordMatches))) System.out.println("discord alerts sent: " + discordMatches.size());
+        } catch (Exception e) { // the Web Push already went out; report and carry on
+            System.err.println("discord failed: " + e);
+        }
+    }
+
+    static void digest() {
+        // Asking due_digest() uses up the current slot, so don't ask when nothing could be sent.
+        if (optEnv("DISCORD_WEBHOOK_URL") == null) return;
+        try {
+            // Today's matches, one per line: HH:MI TAB status TAB title TAB league. Empty unless a 00:00 / 12:00 slot just began.
+            String lines = send(supabase("/rest/v1/rpc/due_digest").header("Content-Type", "application/json")
+                    .header("Accept", "text/plain").POST(BodyPublishers.ofString("{}")).build());
+            String message = digestMessage(LocalDate.now(TAIPEI), lines);
+            if (message != null && discord(message)) System.out.println("discord digest sent");
+        } catch (Exception e) { // like the alerts: report and carry on, so a Discord problem never fails the sync run
+            System.err.println("discord digest failed: " + e);
+        }
+    }
+
+    static final ZoneId TAIPEI = ZoneId.of("Asia/Taipei");
+
+    // Returns false when DISCORD_WEBHOOK_URL is not set.
+    static boolean discord(String content) throws Exception {
+        String url = optEnv("DISCORD_WEBHOOK_URL");
+        if (url == null) {
+            System.out.println("discord: DISCORD_WEBHOOK_URL not set, skipped");
+            return false;
+        }
+        // The URL's path is the webhook's secret and this repo's Actions logs are public, so no error here may contain it:
+        // the strict pattern keeps URI.create from failing with the URL in its message, and send() is not used for the same reason.
+        if (!url.matches("https://([a-z]+\\.)?discord(app)?\\.com/api/webhooks/\\d+/[\\w-]+(\\?[\\w=&-]*)?")) {
+            throw new IllegalStateException("DISCORD_WEBHOOK_URL is not a Discord webhook URL");
+        }
+        HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30))
+                .header("Content-Type", "application/json")
+                .POST(BodyPublishers.ofString(discordBody(content, mentionIds(optEnv("DISCORD_MENTION_IDS"))))).build();
+        var res = HTTP.send(req, BodyHandlers.ofString());
+        if (res.statusCode() >= 300) {
+            throw new IllegalStateException("discord rejected the message: " + res.statusCode() + " " + redact(res.body(), url));
+        }
+        return true;
     }
 
     static int push(String endpoint, String p256dh, String auth, String payload) throws Exception {
@@ -111,6 +177,79 @@ public class Sync {
                 .header("Authorization", "vapid t=" + vapidJwt(uri) + ", k=" + env("VAPID_PUBLIC_KEY"))
                 .POST(BodyPublishers.ofByteArray(body)).build();
         return HTTP.send(req, BodyHandlers.discarding()).statusCode();
+    }
+
+    // --- Discord message formatting.
+
+    // Each match is {HH:MI, title, league, stream url}, from the "match" lines of due_notifications().
+    static String alertMessage(List<String[]> matches) {
+        StringBuilder b = new StringBuilder();
+        for (String[] m : matches) {
+            if (!b.isEmpty()) b.append('\n');
+            b.append("🔔 **").append(m[1]).append("** ").append(m[0]).append(" 開打");
+            if (!m[2].isEmpty()) b.append(" · ").append(m[2]);
+            if (!m[3].isEmpty()) b.append("\n<").append(m[3]).append('>'); // <> keeps Discord from adding a link preview
+        }
+        return b.toString();
+    }
+
+    // lines come from due_digest(): HH:MI TAB status TAB title TAB league, after a "first" line on the very first digest
+    // (which is sent even without matches, to show the setup works). Returns null when there is nothing to send.
+    static String digestMessage(LocalDate day, String lines) {
+        boolean first = false;
+        StringBuilder b = new StringBuilder();
+        for (String line : lines.split("\n")) {
+            if (line.isBlank()) continue;
+            if (line.equals("first")) {
+                first = true;
+                continue;
+            }
+            String[] f = line.split("\t", -1);
+            b.append("\n`").append(f[0]).append("` ").append(f[2]);
+            if (!f[3].isEmpty()) b.append(" · ").append(f[3]);
+            if (f[1].equals("running")) b.append("（進行中）");
+            if (f[1].equals("finished")) b.append("（已結束）");
+        }
+        String date = day.format(DateTimeFormatter.ofPattern("MM/dd")) + "（" + day.getDayOfWeek().getDisplayName(TextStyle.SHORT, Locale.TAIWAN) + "）";
+        String start = first ? "✅ **賽程通知已啟動**\n" : "";
+        if (b.isEmpty()) return first ? start + "📅 今天 " + date + "沒有比賽" : null;
+        return start + "📅 **今天 " + date + "的比賽**" + b;
+    }
+
+    // allowed_mentions limits pings to these users, so "@everyone" in a match title pings nobody.
+    static String discordBody(String content, List<String> userIds) {
+        String mentions = userIds.stream().map(id -> "<@" + id + ">").collect(Collectors.joining(" "));
+        return "{\"content\":" + json(mentions.isEmpty() ? content : mentions + "\n" + content)
+                + ",\"allowed_mentions\":{\"users\":[" + userIds.stream().map(Sync::json).collect(Collectors.joining(",")) + "]}}";
+    }
+
+    // DISCORD_MENTION_IDS: every standalone 17-20 digit number is a Discord user id, whatever separates them
+    // (full-width commas typed with a Chinese IME, pasted <@id> mentions, spaces).
+    static List<String> mentionIds(String raw) {
+        if (raw == null) return List.of();
+        return java.util.regex.Pattern.compile("(?<!\\d)\\d{17,20}(?!\\d)").matcher(raw).results().map(m -> m.group()).toList();
+    }
+
+    // An error page from Discord (a redirect, say) could quote the webhook URL: keep its token out of the public log.
+    static String redact(String text, String webhookUrl) {
+        String token = webhookUrl.replaceAll("^.*/webhooks/\\d+/([\\w-]+).*$", "$1");
+        String safe = text.replace(token, "***");
+        return safe.length() > 300 ? safe.substring(0, 300) : safe;
+    }
+
+    static String json(String s) {
+        StringBuilder b = new StringBuilder("\"");
+        for (char c : s.toCharArray()) {
+            switch (c) {
+                case '"' -> b.append("\\\"");
+                case '\\' -> b.append("\\\\");
+                case '\n' -> b.append("\\n");
+                case '\r' -> b.append("\\r");
+                case '\t' -> b.append("\\t");
+                default -> b.append(c < 0x20 ? String.format("\\u%04x", (int) c) : String.valueOf(c));
+            }
+        }
+        return b.append('"').toString();
     }
 
     // RFC 8291 (aes128gcm) with a single record.
@@ -163,6 +302,35 @@ public class Sync {
         es256.initVerify(publicKey(raw((ECPublicKey) kp.getPublic())));
         es256.update("x".getBytes(US_ASCII));
         check(sig.length == 64 && es256.verify(sig), "VAPID ES256 signature");
+
+        check(json("a\"b\\c\nd\te\u0001ü").equals("\"a\\\"b\\\\c\\nd\\te\\u0001ü\""), "JSON string escaping");
+        check(mentionIds(" 123456789012345678, 98765432109876543210\nabc,12 ").equals(List.of("123456789012345678", "98765432109876543210")),
+                "mention ids keep only Discord user ids");
+        check(mentionIds(null).isEmpty(), "mention ids when unset");
+        check(mentionIds("123456789012345678，<@234567890123456789>、<@!345678901234567890> 1234567890123456789012").equals(
+                List.of("123456789012345678", "234567890123456789", "345678901234567890")),
+                "mention ids with full-width separators and pasted mentions");
+        String hook = "https://discord.com/api/webhooks/123/SECRET-token_x?thread_id=9";
+        String redacted = redact("<a href=\"" + hook + "\">moved</a>" + "x".repeat(1000), hook);
+        check(!redacted.contains("SECRET-token_x") && redacted.length() <= 300, "Discord errors hide the webhook token");
+        check(discordBody("hi", List.of("111111111111111111", "222222222222222222")).equals(
+                "{\"content\":\"<@111111111111111111> <@222222222222222222>\\nhi\",\"allowed_mentions\":{\"users\":[\"111111111111111111\",\"222222222222222222\"]}}"),
+                "Discord body pings only the listed users");
+        check(discordBody("@everyone hi", List.of()).equals("{\"content\":\"@everyone hi\",\"allowed_mentions\":{\"users\":[]}}"),
+                "Discord body without mentions pings nobody");
+        check(alertMessage(List.of(new String[]{"17:00", "T1 vs GEN", "LCK · Spring", "https://www.twitch.tv/lck"},
+                new String[]{"18:30", "Team Spirit vs NAVI", "", ""})).equals(
+                "🔔 **T1 vs GEN** 17:00 開打 · LCK · Spring\n<https://www.twitch.tv/lck>\n🔔 **Team Spirit vs NAVI** 18:30 開打"),
+                "Discord match alert");
+        check(digestMessage(LocalDate.of(2026, 12, 6),
+                "10:00\tfinished\tTeam Spirit vs NAVI\tIEM Katowice\n15:00\trunning\tT1 vs HLE\t\n17:00\tnot_started\tT1 vs GEN\tLCK").equals(
+                "📅 **今天 12/06（週日）的比賽**\n`10:00` Team Spirit vs NAVI · IEM Katowice（已結束）\n`15:00` T1 vs HLE（進行中）\n`17:00` T1 vs GEN · LCK"),
+                "Discord daily digest");
+        check(digestMessage(LocalDate.of(2026, 12, 6), "") == null, "no daily digest without matches");
+        check(digestMessage(LocalDate.of(2026, 12, 6), "first\n17:00\tnot_started\tT1 vs GEN\tLCK").equals(
+                "✅ **賽程通知已啟動**\n📅 **今天 12/06（週日）的比賽**\n`17:00` T1 vs GEN · LCK"), "first digest announces the start");
+        check(digestMessage(LocalDate.of(2026, 12, 6), "first").equals("✅ **賽程通知已啟動**\n📅 今天 12/06（週日）沒有比賽"),
+                "first digest is sent even without matches");
         System.out.println("selftest ok");
     }
 
@@ -187,9 +355,14 @@ public class Sync {
     }
 
     static String env(String name) {
+        String v = optEnv(name);
+        if (v == null) throw new IllegalStateException("missing environment variable " + name);
+        return v;
+    }
+
+    static String optEnv(String name) {
         String v = System.getenv(name);
-        if (v == null || v.isBlank()) throw new IllegalStateException("missing environment variable " + name);
-        return v.trim();
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     // --- P-256 key plumbing: browsers use raw 65-byte public keys and 32-byte private keys.

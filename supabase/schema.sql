@@ -54,6 +54,9 @@ $$;
 
 -- Marks matches starting soon as notified and returns one line per (match, subscriber):
 -- endpoint TAB p256dh TAB auth TAB payload-json. The 15-minute look-back covers a late cron run.
+-- Each match also gets one line for Discord, sent even when nobody subscribed to Web Push:
+-- match TAB HH:MI (Asia/Taipei) TAB title TAB league TAB stream url.
+-- An older Sync.java treats that line as a broken subscription and skips it.
 -- PostgREST 12+ only answers Accept: text/plain for functions returning a domain with that name.
 create domain "text/plain" as text;
 create function due_notifications() returns "text/plain" language sql as $$
@@ -63,12 +66,55 @@ create function due_notifications() returns "text/plain" language sql as $$
       and status in ('not_started', 'running')
       and begin_at between now() - interval '15 minutes' and now() + interval '60 minutes'
     returning title, league, begin_at, stream_url
+  ), lines as (
+    select concat_ws(E'\t', s.endpoint, s.p256dh, s.auth,
+             json_build_object('title', d.title, 'league', d.league, 'begin_at', d.begin_at, 'url', d.stream_url)) as line
+    from due d cross join push_subscriptions s
+    union all
+    -- translate(): a tab or newline in PandaScore text must not shift fields or start a line that looks like a subscription.
+    select concat_ws(E'\t', 'match', to_char(d.begin_at at time zone 'Asia/Taipei', 'HH24:MI'),
+             translate(d.title, E'\t\r\n', '   '), translate(coalesce(d.league, ''), E'\t\r\n', '   '),
+             translate(coalesce(d.stream_url, ''), E'\t\r\n', '   '))
+    from due d
   )
-  select coalesce(string_agg(concat_ws(E'\t', s.endpoint, s.p256dh, s.auth,
-           json_build_object('title', d.title, 'league', d.league, 'begin_at', d.begin_at, 'url', d.stream_url)), E'\n'), '')::"text/plain"
-  from due d cross join push_subscriptions s;
+  select coalesce(string_agg(line, E'\n'), '')::"text/plain" from lines;
 $$;
 
--- Both functions are for the service key only: due_notifications() would leak subscriptions.
-revoke execute on function sync_matches(text, text, jsonb), due_notifications() from public, anon, authenticated;
-grant execute on function sync_matches(text, text, jsonb), due_notifications() to service_role;
+-- Twice-daily Discord digest: one row per 00:00 / 12:00 Asia/Taipei slot already sent.
+create table digest_slots (slot timestamptz primary key);
+alter table digest_slots enable row level security;
+grant select, insert on digest_slots to service_role;
+
+-- Called on every sync. If the latest 00:00 / 12:00 Asia/Taipei slot is under 3 hours old and not sent yet,
+-- records it and returns today's (Asia/Taipei) matches, one per line: HH:MI TAB status TAB title TAB league.
+-- Otherwise returns ''. The 3-hour limit keeps a late run from sending a stale digest, except for the very first
+-- digest (nothing in digest_slots yet): it goes out on the first run after setup, starts with a "first" line,
+-- and is sent even when there are no matches today.
+create function due_digest() returns "text/plain" language sql as $$
+  with slot as (
+    select (date_trunc('day', now() at time zone 'Asia/Taipei')
+            + case when extract(hour from now() at time zone 'Asia/Taipei') >= 12 then interval '12 hours' else interval '0 hours' end
+           ) at time zone 'Asia/Taipei' as starts,
+           not exists (select from digest_slots) as is_first -- every part of this statement sees the table before the insert
+  ), claimed as (
+    insert into digest_slots (slot)
+    select starts from slot where is_first or now() < starts + interval '3 hours'
+    on conflict do nothing
+    returning slot
+  ), today as (
+    select string_agg(concat_ws(E'\t', to_char(m.begin_at at time zone 'Asia/Taipei', 'HH24:MI'),
+             coalesce(m.status, ''), translate(m.title, E'\t\r\n', '   '), translate(coalesce(m.league, ''), E'\t\r\n', '   ')),
+             E'\n' order by m.begin_at) as lines
+    from matches m
+    where (m.begin_at at time zone 'Asia/Taipei')::date = (now() at time zone 'Asia/Taipei')::date
+      and m.status not in ('canceled', 'postponed')
+  )
+  select (case when exists (select from claimed)
+               then concat_ws(E'\n', case when slot.is_first then 'first' end, today.lines)
+               else '' end)::"text/plain"
+  from slot, today;
+$$;
+
+-- All three functions are for the service key only: due_notifications() would leak subscriptions.
+revoke execute on function sync_matches(text, text, jsonb), due_notifications(), due_digest() from public, anon, authenticated;
+grant execute on function sync_matches(text, text, jsonb), due_notifications(), due_digest() to service_role;
