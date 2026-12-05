@@ -20,7 +20,6 @@
   .bg .t1 { background-image: url(img/faker.jpg); background-position: center 30%; }
   .bg .donk { background-image: url(img/donk.jpg); background-position: 44% 30%; }
   .bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(rgba(10, 11, 14, .35), rgba(10, 11, 14, .7)); }
-  @media (max-width: 700px) { .bg { flex-direction: column; } main { padding: 10px; } .panel { padding: 12px; } }
   main { max-width: 1400px; margin: 0 auto; padding: 16px; }
   .panel { background: var(--panel); border-radius: 12px; padding: 16px; box-shadow: 0 8px 32px rgba(0, 0, 0, .4); }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
@@ -36,6 +35,19 @@
   .fc .fc-daygrid-dot-event .fc-daygrid-event-dot { flex-shrink: 0; align-self: center; }
   footer { margin: 12px 4px 0; font-size: .75rem; line-height: 1.6; color: var(--muted); text-shadow: 0 1px 2px #000; }
   footer a { color: inherit; }
+  .fc .fc-button { white-space: nowrap; }
+  /* Phones. Keep this block last so it wins over the rules above. */
+  @media (max-width: 700px) {
+    .bg { flex-direction: column; }
+    main { padding: 10px; }
+    .panel { padding: 12px; }
+    h1 { font-size: 1.1rem; }
+    button#notify { padding: 6px 12px; }
+    /* The month title gets its own row; the buttons share the next one instead of being squeezed into vertical text. */
+    .fc .fc-header-toolbar { flex-wrap: wrap; gap: 8px; }
+    .fc .fc-header-toolbar .fc-toolbar-chunk:nth-child(2) { order: -1; flex-basis: 100%; text-align: center; }
+    .fc .fc-toolbar-title { font-size: 1.3rem; }
+  }
 </style>
 </head>
 <body>
