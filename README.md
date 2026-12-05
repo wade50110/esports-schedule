@@ -46,15 +46,18 @@ gh secret set -f .env
 ### 5. Discord（選用）
 不設定的話只會有網頁推播。
 1. **產生 `DISCORD_WEBHOOK_URL`**：在 Discord 對要收通知的頻道按齒輪「編輯頻道」→「整合」→「Webhook」→「新 Webhook」，取個名字（例如「賽程通知」），按「複製 Webhook 網址」。你要有該伺服器的「管理 Webhook」權限。這個網址等同密碼，拿到的人就能在頻道發訊息，不要貼到公開的地方。
-2. **產生 `DISCORD_MENTION_IDS`**：「使用者設定」→「進階」→ 打開「開發者模式」。接著在成員名單或訊息上對要 tag 的人按右鍵 →「複製使用者 ID」，會得到一串 17～20 位的數字。多個人用逗號隔開。被 tag 的人要能看到這個頻道。
+2. **產生要 tag 的 ID**：先到「使用者設定」→「進階」打開「開發者模式」。使用者和身分組的 ID 都是 17～20 位數字，看起來一樣，所以要分開放；兩種可以同時用，也可以只用一種，多個 ID 用逗號隔開。
+   - **身分組 → `DISCORD_ROLE_IDS`**：「伺服器設定」→「身分組」，在要 tag 的身分組上按右鍵（或按旁邊的「⋯」）→「複製身分組 ID」。如果訊息裡有出現身分組，但成員沒收到通知，到該身分組的「顯示」分頁打開「允許任何人 @提及此身分組」。
+   - **個人 → `DISCORD_MENTION_IDS`**：在成員名單或訊息上對那個人按右鍵 →「複製使用者 ID」。被 tag 的人要能看到這個頻道。
 3. 填進 `.env`：
    ```
    DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...
+   DISCORD_ROLE_IDS=345678901234567890
    DISCORD_MENTION_IDS=123456789012345678,234567890123456789
    ```
 4. 如果資料庫是在加入 Discord 之前建的，到 Supabase **SQL Editor** 貼上 `supabase/upgrade-discord.sql` 的全部內容後按 **Run**。
 5. 再跑一次 `gh secret set -f .env`，把新的值存進 GitHub Secrets。
-6. 在本機跑 `java backend/Sync.java discordtest`（先依下一節載入 `.env`），頻道裡應該會出現一則 tag 了那些人的測試訊息。
+6. 在本機跑 `java backend/Sync.java discordtest`（先依下一節載入 `.env`），頻道裡應該會出現一則 tag 了那些人或身分組的測試訊息，終端機會印出 tag 了幾個使用者、幾個身分組。
 
 ## 在本機執行
 ```powershell

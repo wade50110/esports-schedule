@@ -26,6 +26,7 @@
 **設定**：`.env` 和 GitHub Secrets 加兩個值：
 - `DISCORD_WEBHOOK_URL`：頻道的 Webhook 網址（機密）。
 - `DISCORD_MENTION_IDS`：要 tag 的 Discord 使用者 ID，用逗號分隔。
+- `DISCORD_ROLE_IDS`：要 tag 的身分組 ID，用逗號分隔（2026-12-05 追加：使用者實際要 tag 的是一個身分組）。
 
 沒設 `DISCORD_WEBHOOK_URL` 時 Discord 部分整個略過，網頁推播照常運作。
 
@@ -36,7 +37,7 @@
 
 **Sync.java**：每次執行依序做「同步賽程 → 網頁推播與 Discord 開賽提醒 → 每日彙整」。
 - 新增 `java backend/Sync.java discordtest`：發一則測試訊息，確認 Webhook 和 tag 都正常。
-- 用 Discord 的 `allowed_mentions` 只允許 tag 設定的那幾個人；比賽標題裡就算出現 `@everyone` 也不會誤 tag 所有人。
+- 用 Discord 的 `allowed_mentions` 只允許 tag 設定的那幾個人和身分組；比賽標題裡就算出現 `@everyone` 也不會誤 tag 所有人。
 - Discord 發送失敗只記 log，不影響網頁推播。錯誤訊息不印出 Webhook 網址，因為 repo 是公開的，Actions log 所有人都看得到。
 
 **訊息樣子**（`@小明` 是實際 tag 的位置）：

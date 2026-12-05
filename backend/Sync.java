@@ -64,7 +64,8 @@ public class Sync {
             case "selftest" -> selfTest();
             case "discordtest" -> {
                 if (discord("✅ Discord 通知設定成功，之後的賽程提醒會發到這個頻道。")) {
-                    System.out.println("discord test sent, tagging " + mentionIds(optEnv("DISCORD_MENTION_IDS")).size() + " user(s)");
+                    System.out.println("discord test sent, tagging " + mentionIds(optEnv("DISCORD_MENTION_IDS")).size() + " user(s) and "
+                            + mentionIds(optEnv("DISCORD_ROLE_IDS")).size() + " role(s)");
                 }
             }
             default -> {
@@ -155,7 +156,8 @@ public class Sync {
         }
         HttpRequest req = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30))
                 .header("Content-Type", "application/json")
-                .POST(BodyPublishers.ofString(discordBody(content, mentionIds(optEnv("DISCORD_MENTION_IDS"))))).build();
+                .POST(BodyPublishers.ofString(discordBody(content, mentionIds(optEnv("DISCORD_MENTION_IDS")), mentionIds(optEnv("DISCORD_ROLE_IDS")))))
+                .build();
         var res = HTTP.send(req, BodyHandlers.ofString());
         if (res.statusCode() >= 300) {
             throw new IllegalStateException("discord rejected the message: " + res.statusCode() + " " + redact(res.body(), url));
@@ -216,15 +218,17 @@ public class Sync {
         return start + "📅 **今天 " + date + "的比賽**" + b;
     }
 
-    // allowed_mentions limits pings to these users, so "@everyone" in a match title pings nobody.
-    static String discordBody(String content, List<String> userIds) {
-        String mentions = userIds.stream().map(id -> "<@" + id + ">").collect(Collectors.joining(" "));
+    // allowed_mentions limits pings to these users and roles, so "@everyone" in a match title pings nobody.
+    static String discordBody(String content, List<String> userIds, List<String> roleIds) {
+        String mentions = java.util.stream.Stream.concat(userIds.stream().map(id -> "<@" + id + ">"), roleIds.stream().map(id -> "<@&" + id + ">"))
+                .collect(Collectors.joining(" "));
         return "{\"content\":" + json(mentions.isEmpty() ? content : mentions + "\n" + content)
-                + ",\"allowed_mentions\":{\"users\":[" + userIds.stream().map(Sync::json).collect(Collectors.joining(",")) + "]}}";
+                + ",\"allowed_mentions\":{\"users\":[" + userIds.stream().map(Sync::json).collect(Collectors.joining(","))
+                + "],\"roles\":[" + roleIds.stream().map(Sync::json).collect(Collectors.joining(",")) + "]}}";
     }
 
-    // DISCORD_MENTION_IDS: every standalone 17-20 digit number is a Discord user id, whatever separates them
-    // (full-width commas typed with a Chinese IME, pasted <@id> mentions, spaces).
+    // DISCORD_MENTION_IDS (users) and DISCORD_ROLE_IDS (roles): every standalone 17-20 digit number is an id, whatever
+    // separates them (full-width commas typed with a Chinese IME, pasted <@id> / <@&id> mentions, spaces).
     static List<String> mentionIds(String raw) {
         if (raw == null) return List.of();
         return java.util.regex.Pattern.compile("(?<!\\d)\\d{17,20}(?!\\d)").matcher(raw).results().map(m -> m.group()).toList();
@@ -313,10 +317,15 @@ public class Sync {
         String hook = "https://discord.com/api/webhooks/123/SECRET-token_x?thread_id=9";
         String redacted = redact("<a href=\"" + hook + "\">moved</a>" + "x".repeat(1000), hook);
         check(!redacted.contains("SECRET-token_x") && redacted.length() <= 300, "Discord errors hide the webhook token");
-        check(discordBody("hi", List.of("111111111111111111", "222222222222222222")).equals(
-                "{\"content\":\"<@111111111111111111> <@222222222222222222>\\nhi\",\"allowed_mentions\":{\"users\":[\"111111111111111111\",\"222222222222222222\"]}}"),
+        check(discordBody("hi", List.of("111111111111111111", "222222222222222222"), List.of()).equals(
+                "{\"content\":\"<@111111111111111111> <@222222222222222222>\\nhi\",\"allowed_mentions\":{\"users\":[\"111111111111111111\",\"222222222222222222\"],\"roles\":[]}}"),
                 "Discord body pings only the listed users");
-        check(discordBody("@everyone hi", List.of()).equals("{\"content\":\"@everyone hi\",\"allowed_mentions\":{\"users\":[]}}"),
+        check(discordBody("hi", List.of(), List.of("333333333333333333")).equals(
+                "{\"content\":\"<@&333333333333333333>\\nhi\",\"allowed_mentions\":{\"users\":[],\"roles\":[\"333333333333333333\"]}}"),
+                "Discord body pings the listed roles");
+        check(discordBody("hi", List.of("111111111111111111"), List.of("333333333333333333")).startsWith(
+                "{\"content\":\"<@111111111111111111> <@&333333333333333333>\\nhi\""), "Discord body with users and roles");
+        check(discordBody("@everyone hi", List.of(), List.of()).equals("{\"content\":\"@everyone hi\",\"allowed_mentions\":{\"users\":[],\"roles\":[]}}"),
                 "Discord body without mentions pings nobody");
         check(alertMessage(List.of(new String[]{"17:00", "T1 vs GEN", "LCK · Spring", "https://www.twitch.tv/lck"},
                 new String[]{"18:30", "Team Spirit vs NAVI", "", ""})).equals(

@@ -24,3 +24,4 @@ jobs:
           VAPID_SUBJECT: https://github.com/${{ github.repository }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           DISCORD_MENTION_IDS: ${{ secrets.DISCORD_MENTION_IDS }}
+          DISCORD_ROLE_IDS: ${{ secrets.DISCORD_ROLE_IDS }}
