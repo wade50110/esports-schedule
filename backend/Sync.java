@@ -1,6 +1,6 @@
 // Pulls T1 (LoL) and Team Spirit (CS2) matches from PandaScore into Supabase,
-// then sends a Web Push to every subscriber and a Discord message for matches starting within the hour,
-// plus a Discord digest of the day's matches after 00:00 and 12:00 Asia/Taipei.
+// then sends a Web Push to every subscriber for matches starting within the hour,
+// and a Discord digest of the day's matches after 00:00 and 12:00 Asia/Taipei.
 // Needs only JDK 21, no build step:
 //   java backend/Sync.java              sync + notify (what the GitHub Action runs)
 //   java backend/Sync.java keys         print a new VAPID key pair
@@ -91,19 +91,10 @@ public class Sync {
     }
 
     static void notifyDue() throws Exception {
-        // One line per (match, subscriber): endpoint TAB p256dh TAB auth TAB payload-json
-        // and one per match for Discord:    match TAB HH:MI TAB title TAB league TAB stream url
         String lines = send(supabase("/rest/v1/rpc/due_notifications").header("Content-Type", "application/json")
                 .header("Accept", "text/plain").POST(BodyPublishers.ofString("{}")).build());
         int sent = 0;
-        List<String[]> discordMatches = new ArrayList<>();
-        for (String line : lines.split("\n")) {
-            if (line.isBlank()) continue;
-            if (line.startsWith("match\t")) {
-                discordMatches.add(Arrays.copyOfRange(line.split("\t", -1), 1, 5));
-                continue;
-            }
-            String[] f = line.split("\t", 4);
+        for (String[] f : pushLines(lines)) {
             try {
                 int status = push(f[0], f[1], f[2], f[3]);
                 if (status == 404 || status == 410) { // the browser unsubscribed
@@ -118,12 +109,16 @@ public class Sync {
             }
         }
         System.out.println("pushes sent: " + sent);
-        if (discordMatches.isEmpty()) return;
-        try {
-            if (discord(alertMessage(discordMatches))) System.out.println("discord alerts sent: " + discordMatches.size());
-        } catch (Exception e) { // the Web Push already went out; report and carry on
-            System.err.println("discord failed: " + e);
+    }
+
+    // due_notifications() returns one line per (match, subscriber): endpoint TAB p256dh TAB auth TAB payload-json.
+    // A database upgraded with the Discord match alerts (dropped 2026-12-06) also returns "match TAB ..." lines; skip them.
+    static List<String[]> pushLines(String lines) {
+        List<String[]> subs = new ArrayList<>();
+        for (String line : lines.split("\n")) {
+            if (!line.isBlank() && !line.startsWith("match\t")) subs.add(line.split("\t", 4));
         }
+        return subs;
     }
 
     static void digest() {
@@ -135,7 +130,7 @@ public class Sync {
                     .header("Accept", "text/plain").POST(BodyPublishers.ofString("{}")).build());
             String message = digestMessage(LocalDate.now(TAIPEI), lines);
             if (message != null && discord(message)) System.out.println("discord digest sent");
-        } catch (Exception e) { // like the alerts: report and carry on, so a Discord problem never fails the sync run
+        } catch (Exception e) { // report and carry on, so a Discord problem never fails the sync run
             System.err.println("discord digest failed: " + e);
         }
     }
@@ -182,18 +177,6 @@ public class Sync {
     }
 
     // --- Discord message formatting.
-
-    // Each match is {HH:MI, title, league, stream url}, from the "match" lines of due_notifications().
-    static String alertMessage(List<String[]> matches) {
-        StringBuilder b = new StringBuilder();
-        for (String[] m : matches) {
-            if (!b.isEmpty()) b.append('\n');
-            b.append("🔔 **").append(m[1]).append("** ").append(m[0]).append(" 開打");
-            if (!m[2].isEmpty()) b.append(" · ").append(m[2]);
-            if (!m[3].isEmpty()) b.append("\n<").append(m[3]).append('>'); // <> keeps Discord from adding a link preview
-        }
-        return b.toString();
-    }
 
     // lines come from due_digest(): HH:MI TAB status TAB title TAB league, after a "first" line on the very first digest
     // (which is sent even without matches, to show the setup works). Returns null when there is nothing to send.
@@ -327,10 +310,9 @@ public class Sync {
                 "{\"content\":\"<@111111111111111111> <@&333333333333333333>\\nhi\""), "Discord body with users and roles");
         check(discordBody("@everyone hi", List.of(), List.of()).equals("{\"content\":\"@everyone hi\",\"allowed_mentions\":{\"users\":[],\"roles\":[]}}"),
                 "Discord body without mentions pings nobody");
-        check(alertMessage(List.of(new String[]{"17:00", "T1 vs GEN", "LCK · Spring", "https://www.twitch.tv/lck"},
-                new String[]{"18:30", "Team Spirit vs NAVI", "", ""})).equals(
-                "🔔 **T1 vs GEN** 17:00 開打 · LCK · Spring\n<https://www.twitch.tv/lck>\n🔔 **Team Spirit vs NAVI** 18:30 開打"),
-                "Discord match alert");
+        List<String[]> subs = pushLines("https://push.example/1\tp256\tauth\t{\"title\":\"T1 vs GEN\"}\n\nmatch\t17:00\tT1 vs GEN\tLCK\t\n");
+        check(subs.size() == 1 && subs.get(0)[0].equals("https://push.example/1") && subs.get(0)[3].equals("{\"title\":\"T1 vs GEN\"}"),
+                "match lines from an older due_notifications() are not pushed");
         check(digestMessage(LocalDate.of(2026, 12, 6),
                 "10:00\tfinished\tTeam Spirit vs NAVI\tIEM Katowice\n15:00\trunning\tT1 vs HLE\t\n17:00\tnot_started\tT1 vs GEN\tLCK").equals(
                 "📅 **今天 12/06（週日）的比賽**\n`10:00` Team Spirit vs NAVI · IEM Katowice（已結束）\n`15:00` T1 vs HLE（進行中）\n`17:00` T1 vs GEN · LCK"),

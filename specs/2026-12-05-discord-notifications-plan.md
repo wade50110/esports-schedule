@@ -4,6 +4,8 @@
 
 **Goal:** 每天 00:00／12:00（Asia/Taipei）把當天賽程發到 Discord 並 tag 指定的人，開賽前一小時也發一則。
 
+> **2026-12-06 更新：** Discord 開賽前提醒已取消（`alertMessage`、`due_notifications()` 的 `match` 行都已移除，見設計文件）。下面是當初的計畫，保留作紀錄。
+
 **Architecture:** 沿用現有每 10 分鐘的 `java backend/Sync.java`。Supabase 函式負責挑資料並回傳以 TAB 分隔的文字行（跟 `due_notifications()` 相同模式），Java 只負責排版與 POST 到 Discord Webhook。
 
 **Tech Stack:** JDK 21 單檔 Java（無第三方套件）、Supabase Postgres + PostgREST、GitHub Actions。

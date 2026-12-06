@@ -1,11 +1,11 @@
 # T1 × Team Spirit 賽程通知日曆
 
-把 T1（LoL）和 Team Spirit（CS2）的公開賽程放進一個網頁日曆，開賽前一小時內用瀏覽器推播通知你。也可以發到 Discord 頻道並 tag 指定的人：每天 00:00、12:00 發當天賽程，開賽前一小時再提醒一次。
+把 T1（LoL）和 Team Spirit（CS2）的公開賽程放進一個網頁日曆，開賽前一小時內用瀏覽器推播通知你。也可以發到 Discord 頻道並 tag 指定的人：每天 00:00、12:00 發當天賽程（Discord 不發開賽前的提醒）。
 
 ```
 PandaScore API ──> backend/Sync.java（GitHub Actions 每 10 分鐘跑一次）──> Supabase
                                      ├─ 快開賽的比賽 ──> Web Push ──> 你的手機或電腦
-                                     └─ 快開賽的比賽、每日賽程 ──> Discord Webhook ──> 頻道
+                                     └─ 每日賽程 ──> Discord Webhook ──> 頻道
 docs/（GitHub Pages）──讀賽程、存推播訂閱──> Supabase
 ```
 

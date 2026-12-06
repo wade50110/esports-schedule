@@ -54,9 +54,6 @@ $$;
 
 -- Marks matches starting soon as notified and returns one line per (match, subscriber):
 -- endpoint TAB p256dh TAB auth TAB payload-json. The 15-minute look-back covers a late cron run.
--- Each match also gets one line for Discord, sent even when nobody subscribed to Web Push:
--- match TAB HH:MI (Asia/Taipei) TAB title TAB league TAB stream url.
--- An older Sync.java treats that line as a broken subscription and skips it.
 -- PostgREST 12+ only answers Accept: text/plain for functions returning a domain with that name.
 create domain "text/plain" as text;
 create function due_notifications() returns "text/plain" language sql as $$
@@ -66,18 +63,10 @@ create function due_notifications() returns "text/plain" language sql as $$
       and status in ('not_started', 'running')
       and begin_at between now() - interval '15 minutes' and now() + interval '60 minutes'
     returning title, league, begin_at, stream_url
-  ), lines as (
-    select concat_ws(E'\t', s.endpoint, s.p256dh, s.auth,
-             json_build_object('title', d.title, 'league', d.league, 'begin_at', d.begin_at, 'url', d.stream_url)) as line
-    from due d cross join push_subscriptions s
-    union all
-    -- translate(): a tab or newline in PandaScore text must not shift fields or start a line that looks like a subscription.
-    select concat_ws(E'\t', 'match', to_char(d.begin_at at time zone 'Asia/Taipei', 'HH24:MI'),
-             translate(d.title, E'\t\r\n', '   '), translate(coalesce(d.league, ''), E'\t\r\n', '   '),
-             translate(coalesce(d.stream_url, ''), E'\t\r\n', '   '))
-    from due d
   )
-  select coalesce(string_agg(line, E'\n'), '')::"text/plain" from lines;
+  select coalesce(string_agg(concat_ws(E'\t', s.endpoint, s.p256dh, s.auth,
+           json_build_object('title', d.title, 'league', d.league, 'begin_at', d.begin_at, 'url', d.stream_url)), E'\n'), '')::"text/plain"
+  from due d cross join push_subscriptions s;
 $$;
 
 -- Twice-daily Discord digest: one row per 00:00 / 12:00 Asia/Taipei slot already sent.
